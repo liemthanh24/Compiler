@@ -1,0 +1,74 @@
+Program StressTest;
+Var
+  a : Integer;
+  b : Integer;
+  c : Integer;
+  i : Integer;
+  arr : Array(. 5 .) Of Integer;
+
+Procedure IncVar(Var x : Integer);
+Begin
+  x := x + 10;
+End;
+
+Function Add10(p1: Integer; p2: Integer; p3: Integer; p4: Integer;
+               p5: Integer; p6: Integer; p7: Integer; p8: Integer;
+               p9: Integer; p10: Integer) : Integer;
+Begin
+  Add10 := p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 + p10;
+End;
+
+Function Add14(p1: Integer; p2: Integer; p3: Integer; p4: Integer;
+               p5: Integer; p6: Integer; p7: Integer; p8: Integer;
+               p9: Integer; p10: Integer; p11: Integer; p12: Integer;
+               p13: Integer; p14: Integer) : Integer;
+Begin
+  Add14 := p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12+p13+p14;
+End;
+
+Function Double(n : Integer) : Integer;
+Begin
+  Double := n * 2;
+End;
+
+Begin
+  (* 1. Arithmetic, unary minus, division *)
+  a := -17 / 5;
+  Call WriteI(a); Call WriteLn;
+  b := -(3 + 4 * 2);
+  Call WriteI(b); Call WriteLn;
+
+  (* 2. Deeply nested expression triggering register spill (>12 deep) *)
+  c := 1+(2+(3+(4+(5+(6+(7+(8+(9+(10+(11+(12+(13+(14+15)))))))))))));
+  Call WriteI(c); Call WriteLn;
+
+  (* 3. 10-param & 14-param function + nested calls inside arguments *)
+  c := Add10(Double(1), Double(2), 3, 4, 5, 6, 7, 8, Double(9), Double(10));
+  Call WriteI(c); Call WriteLn;
+  c := Add14(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, Double(7));
+  Call WriteI(c); Call WriteLn;
+
+  (* 4. VAR param with array element + WHILE loop *)
+  i := 0;
+  While i < 5 Do
+    Begin
+      arr(.i.) := i + 1;
+      Call IncVar(arr(.i.));
+      i := i + 1;
+    End;
+  Call WriteI(arr(.0.) + arr(.4.)); Call WriteLn;
+
+  (* 5. 3-way simultaneous assignment *)
+  a := 1; b := 2; c := 3;
+  a, b, c := b, c, a;
+  Call WriteI(a * 100 + b * 10 + c); Call WriteLn;
+
+  (* 6. All 6 comparators *)
+  If 3 = 3 Then Call WriteI(1) Else Call WriteI(0);
+  If 3 != 4 Then Call WriteI(1) Else Call WriteI(0);
+  If 3 < 4 Then Call WriteI(1) Else Call WriteI(0);
+  If 3 <= 3 Then Call WriteI(1) Else Call WriteI(0);
+  If 5 > 4 Then Call WriteI(1) Else Call WriteI(0);
+  If 5 >= 5 Then Call WriteI(1) Else Call WriteI(0);
+  Call WriteLn;
+End.

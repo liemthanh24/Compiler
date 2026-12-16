@@ -1,0 +1,13 @@
+Program Swap;
+Var
+  a : Integer;
+  b : Integer;
+Begin
+  a := 10;
+  b := 20;
+  a, b := b, a;
+  Call WriteI(a);
+  Call WriteLn;
+  Call WriteI(b);
+  Call WriteLn;
+End.

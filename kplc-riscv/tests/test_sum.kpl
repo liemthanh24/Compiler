@@ -1,0 +1,11 @@
+Program TestSum;
+Var
+  a : Integer;
+Begin
+  a := sum 1, 2, 3, 4;
+  Call WriteI(a);
+  Call WriteLn;
+  a := sum 10, 20, 30;
+  Call WriteI(a);
+  Call WriteLn;
+End.
