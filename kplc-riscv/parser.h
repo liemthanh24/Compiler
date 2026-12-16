@@ -7,6 +7,7 @@
 #define __PARSER_H__
 #include "token.h"
 #include "symtab.h"
+#include "codegen.h"
 
 void scan(void);
 void eat(TokenType tokenType);
@@ -35,15 +36,15 @@ void compileGroupSt(void);
 void compileIfSt(void);
 void compileWhileSt(void);
 void compileForSt(void);
-void compileArgument(Object* param, int* outReg);
-void compileArguments(ObjectNode* paramList, int* argRegs, int* argCount);
+void compileArgument(Object* param, ExprVal* outVal);
+void compileArguments(ObjectNode* paramList, ExprVal* argVals, int* argCount);
 void compileCondition(int falseLabel);
-Type* compileExpression(int* outReg);
-Type* compileExpression2(int* outReg);
-Type* compileExpression3(Type* argType1, int* reg1);
-Type* compileTerm(int* outReg);
-Type* compileTerm2(Type* argType1, int* reg1);
-Type* compileFactor(int* outReg);
+Type* compileExpression(ExprVal* outVal);
+Type* compileExpression2(ExprVal* outVal);
+Type* compileExpression3(Type* argType1, ExprVal* val1);
+Type* compileTerm(ExprVal* outVal);
+Type* compileTerm2(Type* argType1, ExprVal* val1);
+Type* compileFactor(ExprVal* outVal);
 Type* compileIndexes(Type* arrayType, int* baseAddrReg);
 
 int compile(char *fileName);

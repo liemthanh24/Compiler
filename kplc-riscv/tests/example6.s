@@ -31,10 +31,9 @@ proc_P_2:
     sw a0, 16(fp)
     li t0, 97
     sw t0, 60(fp)
-    li t0, 10
-    addi t1, fp, 60
-    mv a0, t0
-    mv a1, t1
+    addi t0, fp, 60
+    li a0, 10
+    mv a1, t0
     lw t5, 12(fp)
     jal func_F_1
     mv t0, a0
@@ -46,8 +45,7 @@ proc_P_2:
 L1:
     addi sp, sp, -420
     mv fp, sp
-    li t0, 10
-    mv a0, t0
+    li a0, 10
     mv t5, fp
     jal proc_P_2
     li a7, 10

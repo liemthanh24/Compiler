@@ -16,26 +16,23 @@ proc_HANOI_1:
     sw a1, 20(fp)
     sw a2, 24(fp)
     lw t0, 16(fp)
-    li t1, 0
-    beq t0, t1, L2
+    beq t0, zero, L2
     lw t0, 16(fp)
-    li t1, 1
-    sub t0, t0, t1
+    addi t0, t0, -1
     lw t1, 20(fp)
-    li t2, 6
-    lw t3, 20(fp)
-    sub t2, t2, t3
-    lw t3, 24(fp)
-    sub t2, t2, t3
+    lw t2, 20(fp)
+    li t3, 6
+    sub t3, t3, t2
+    lw t2, 24(fp)
+    sub t3, t3, t2
     mv a0, t0
     mv a1, t1
-    mv a2, t2
+    mv a2, t3
     lw t5, 12(fp)
     jal proc_HANOI_1
     lw t0, 12(fp)
     lw t0, 16(t0)
-    li t1, 1
-    add t0, t0, t1
+    addi t0, t0, 1
     lw t5, 12(fp)
     sw t0, 16(t5)
     li a0, 10
@@ -59,17 +56,16 @@ proc_HANOI_1:
     li a7, 1
     ecall
     lw t0, 16(fp)
-    li t1, 1
-    sub t0, t0, t1
-    li t1, 6
-    lw t2, 20(fp)
-    sub t1, t1, t2
-    lw t2, 24(fp)
-    sub t1, t1, t2
-    lw t2, 24(fp)
+    addi t0, t0, -1
+    lw t1, 20(fp)
+    li t2, 6
+    sub t2, t2, t1
+    lw t1, 24(fp)
+    sub t2, t2, t1
+    lw t1, 24(fp)
     mv a0, t0
-    mv a1, t1
-    mv a2, t2
+    mv a1, t2
+    mv a2, t1
     lw t5, 12(fp)
     jal proc_HANOI_1
 L2:
@@ -94,8 +90,7 @@ L5:
     lw t2, 0(t1)
     li t3, 4
     bgt t2, t3, L6
-    li t2, 32
-    mv a0, t2
+    li a0, 32
     li a7, 11
     ecall
     lw t2, 0(t1)
@@ -127,8 +122,7 @@ L7:
     lw t1, 0(t0)
     li t2, 4
     bgt t1, t2, L8
-    li t1, 0
-    sw t1, 16(fp)
+    sw zero, 16(fp)
     lw t1, 20(fp)
     lw t2, 24(fp)
     lw t3, 28(fp)

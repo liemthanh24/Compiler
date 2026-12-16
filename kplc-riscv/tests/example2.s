@@ -14,16 +14,14 @@ func_F_1:
     mv fp, sp
     sw a0, 16(fp)
     lw t0, 16(fp)
-    li t1, 0
-    bne t0, t1, L2
+    bne t0, zero, L2
     li t0, 1
     sw t0, 0(fp)
     j L3
 L2:
     lw t0, 16(fp)
     lw t1, 16(fp)
-    li t2, 1
-    sub t1, t1, t2
+    addi t1, t1, -1
     addi sp, sp, -4
     sw t0, 0(sp)
     mv a0, t1

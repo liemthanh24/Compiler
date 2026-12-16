@@ -16,8 +16,7 @@ proc_PSUM1_2:
     sw t5, 12(sp)
     mv fp, sp
     sw a0, 16(fp)
-    li t0, 0
-    sw t0, 24(fp)
+    sw zero, 24(fp)
     addi t0, fp, 20
     li t1, 1
     sw t1, 0(t0)
@@ -69,9 +68,8 @@ proc_PSUM2_3:
     mv a0, t0
     lw t5, 12(fp)
     jal proc_PSUM1_2
-    li t0, 0
     lw t5, 20(fp)
-    sw t0, 0(t5)
+    sw zero, 0(t5)
     addi t0, fp, 24
     li t1, 1
     sw t1, 0(t0)

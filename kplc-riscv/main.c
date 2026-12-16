@@ -16,9 +16,11 @@
 int dumpCode = 0;
 
 void printUsage(void) {
-  printf("Usage: kplc input output [-dump]\n");
+  printf("Usage: kplc input output [-O0|-O1] [-dump]\n");
   printf("   input: input kpl program\n");
   printf("   output: RISC-V (RV32IM) assembly file (.s)\n");
+  printf("   -O0: V0 baseline code generation (unoptimized)\n");
+  printf("   -O1: V1 expression, immediate & zero-register optimizations (default)\n");
   printf("   -dump: print generated RISC-V assembly to stdout\n");
 }
 
@@ -26,7 +28,15 @@ int analyseParam(char* param) {
   if (strcmp(param, "-dump") == 0) {
     dumpCode = 1;
     return 1;
-  } 
+  }
+  if (strcmp(param, "-O0") == 0) {
+    optLevel = 0;
+    return 1;
+  }
+  if (strcmp(param, "-O1") == 0) {
+    optLevel = 1;
+    return 1;
+  }
   return 0;
 }
 

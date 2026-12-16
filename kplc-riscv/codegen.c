@@ -31,6 +31,7 @@ typedef struct {
 static AsmBuffer asmBuf = { NULL, 0, 0 };
 static int labelCounter = 0;
 static int subCounter = 0;
+int optLevel = 1;
 
 static void appendAsm(const char* fmt, ...) {
   va_list args;
@@ -703,6 +704,426 @@ int genUserFunctionCall(Object* func, int* argRegs, int argCount) {
   int resReg;
   emitUserCallCore("func", func->name, func->funcAttrs->codeAddress,
                    level, argRegs, argCount);
+  resReg = allocReg();
+  appendAsm("    mv %s, a0\n", regName(resReg));
+  return resReg;
+}
+
+/* =========================================================================
+ * V1 (-O1): Expression, Immediate, Strength-Reduction & Zero-Register Opts
+ * ========================================================================= */
+
+ExprVal makeConstExpr(int value) {
+  ExprVal v;
+  if (optLevel == 0) {
+    v.isConst = 0;
+    v.constVal = 0;
+    v.reg = genLoadConst(value);
+    return v;
+  }
+  v.isConst = 1;
+  v.constVal = value;
+  v.reg = REG_NONE;
+  return v;
+}
+
+ExprVal makeRegExpr(int reg) {
+  ExprVal v;
+  v.isConst = 0;
+  v.constVal = 0;
+  v.reg = reg;
+  return v;
+}
+
+int materializeExpr(ExprVal* v) {
+  if (v->isConst) {
+    v->reg = genLoadConst(v->constVal);
+    v->isConst = 0;
+  }
+  return v->reg;
+}
+
+void releaseExpr(ExprVal* v) {
+  if (!v->isConst && v->reg != REG_NONE) {
+    freeReg(v->reg);
+    v->reg = REG_NONE;
+  }
+}
+
+ExprVal genNegExpr(ExprVal v) {
+  if (optLevel >= 1 && v.isConst) {
+    v.constVal = -v.constVal;
+    return v;
+  }
+  materializeExpr(&v);
+  genNeg(v.reg);
+  return v;
+}
+
+ExprVal genBinaryExpr(TokenType op, ExprVal lhs, ExprVal rhs) {
+  if (optLevel >= 1) {
+    /* 1. Constant folding when both operands are compile-time constants */
+    if (lhs.isConst && rhs.isConst) {
+      int a = lhs.constVal;
+      int b = rhs.constVal;
+      if (op == SB_PLUS)  return makeConstExpr(a + b);
+      if (op == SB_MINUS) return makeConstExpr(a - b);
+      if (op == SB_TIMES) return makeConstExpr(a * b);
+      if (op == SB_SLASH && b != 0 && !(a == (-2147483647 - 1) && b == -1)) {
+        return makeConstExpr(a / b);
+      }
+    }
+
+    /* 2. Right operand is a compile-time constant */
+    if (!lhs.isConst && rhs.isConst) {
+      int c = rhs.constVal;
+      if (op == SB_PLUS) {
+        if (c == 0) return lhs;
+        if (fitsImm12(c)) {
+          appendAsm("    addi %s, %s, %d\n", regName(lhs.reg), regName(lhs.reg), c);
+          return lhs;
+        }
+      } else if (op == SB_MINUS) {
+        if (c == 0) return lhs;
+        if (fitsImm12(-c)) {
+          appendAsm("    addi %s, %s, %d\n", regName(lhs.reg), regName(lhs.reg), -c);
+          return lhs;
+        }
+      } else if (op == SB_TIMES) {
+        int shift = powerOfTwoShift(c);
+        if (c == 1) return lhs;
+        if (c == 0) {
+          freeReg(lhs.reg);
+          return makeConstExpr(0);
+        }
+        if (c == -1) {
+          genNeg(lhs.reg);
+          return lhs;
+        }
+        if (shift > 0) {
+          appendAsm("    slli %s, %s, %d\n", regName(lhs.reg), regName(lhs.reg), shift);
+          return lhs;
+        }
+      } else if (op == SB_SLASH) {
+        if (c == 1) return lhs;
+        if (c == -1) {
+          genNeg(lhs.reg);
+          return lhs;
+        }
+      }
+    }
+
+    /* 3. Left operand is a compile-time constant */
+    if (lhs.isConst && !rhs.isConst) {
+      int c = lhs.constVal;
+      if (op == SB_PLUS) {
+        if (c == 0) return rhs;
+        if (fitsImm12(c)) {
+          appendAsm("    addi %s, %s, %d\n", regName(rhs.reg), regName(rhs.reg), c);
+          return rhs;
+        }
+      } else if (op == SB_TIMES) {
+        int shift = powerOfTwoShift(c);
+        if (c == 1) return rhs;
+        if (c == 0) {
+          freeReg(rhs.reg);
+          return makeConstExpr(0);
+        }
+        if (c == -1) {
+          genNeg(rhs.reg);
+          return rhs;
+        }
+        if (shift > 0) {
+          appendAsm("    slli %s, %s, %d\n", regName(rhs.reg), regName(rhs.reg), shift);
+          return rhs;
+        }
+      } else if (op == SB_MINUS) {
+        if (c == 0) {
+          genNeg(rhs.reg);
+          return rhs;
+        }
+      }
+    }
+  }
+
+  /* Fallback: materialize both operands into registers */
+  {
+    int r1 = materializeExpr(&lhs);
+    int r2 = materializeExpr(&rhs);
+    switch (op) {
+    case SB_PLUS:  genAdd(r1, r2); break;
+    case SB_MINUS: genSub(r1, r2); break;
+    case SB_TIMES: genMul(r1, r2); break;
+    case SB_SLASH: genDiv(r1, r2); break;
+    default:
+      fprintf(stderr, "codegen: unknown binary op %d\n", op);
+      exit(1);
+    }
+    freeReg(r2);
+    return makeRegExpr(r1);
+  }
+}
+
+static const char* falseBranchMnemonic(TokenType cmpOp) {
+  switch (cmpOp) {
+  case SB_EQ:  return "bne";
+  case SB_NEQ: return "beq";
+  case SB_LT:  return "bge";
+  case SB_LE:  return "bgt";
+  case SB_GT:  return "ble";
+  case SB_GE:  return "blt";
+  default:
+    fprintf(stderr, "codegen: unknown comparator token %d\n", cmpOp);
+    exit(1);
+  }
+}
+
+void genBranchOnFalseExpr(TokenType cmpOp, ExprVal lhs, ExprVal rhs, int falseLabelId) {
+  if (optLevel >= 1) {
+    if (lhs.isConst && rhs.isConst) {
+      int a = lhs.constVal;
+      int b = rhs.constVal;
+      int cond = 0;
+      switch (cmpOp) {
+      case SB_EQ:  cond = (a == b); break;
+      case SB_NEQ: cond = (a != b); break;
+      case SB_LT:  cond = (a < b);  break;
+      case SB_LE:  cond = (a <= b); break;
+      case SB_GT:  cond = (a > b);  break;
+      case SB_GE:  cond = (a >= b); break;
+      default: break;
+      }
+      if (!cond) genJump(falseLabelId);
+      return;
+    }
+    if (!lhs.isConst && rhs.isConst && rhs.constVal == 0) {
+      appendAsm("    %s %s, zero, L%d\n", falseBranchMnemonic(cmpOp), regName(lhs.reg), falseLabelId);
+      freeReg(lhs.reg);
+      return;
+    }
+    if (lhs.isConst && lhs.constVal == 0 && !rhs.isConst) {
+      appendAsm("    %s zero, %s, L%d\n", falseBranchMnemonic(cmpOp), regName(rhs.reg), falseLabelId);
+      freeReg(rhs.reg);
+      return;
+    }
+  }
+
+  {
+    int r1 = materializeExpr(&lhs);
+    int r2 = materializeExpr(&rhs);
+    genBranchOnFalse(cmpOp, r1, r2, falseLabelId);
+    freeReg(r1);
+    freeReg(r2);
+  }
+}
+
+void genBranchGreaterExpr(ExprVal lhs, ExprVal rhs, int targetLabelId) {
+  if (optLevel >= 1) {
+    if (lhs.isConst && rhs.isConst) {
+      if (lhs.constVal > rhs.constVal) genJump(targetLabelId);
+      return;
+    }
+    if (!lhs.isConst && rhs.isConst && rhs.constVal == 0) {
+      appendAsm("    bgt %s, zero, L%d\n", regName(lhs.reg), targetLabelId);
+      freeReg(lhs.reg);
+      return;
+    }
+    if (lhs.isConst && lhs.constVal == 0 && !rhs.isConst) {
+      appendAsm("    bgt zero, %s, L%d\n", regName(rhs.reg), targetLabelId);
+      freeReg(rhs.reg);
+      return;
+    }
+  }
+
+  {
+    int r1 = materializeExpr(&lhs);
+    int r2 = materializeExpr(&rhs);
+    genBranchGreater(r1, r2, targetLabelId);
+    freeReg(r1);
+    freeReg(r2);
+  }
+}
+
+void genStoreIndirectExpr(int addrReg, ExprVal val) {
+  if (optLevel >= 1 && val.isConst && val.constVal == 0) {
+    appendAsm("    sw zero, 0(%s)\n", regName(addrReg));
+    return;
+  }
+  {
+    int r = materializeExpr(&val);
+    genStoreIndirect(addrReg, r);
+    freeReg(r);
+  }
+}
+
+static void emitStoreRawAt(int level, int wordOffset, const char* valRegName) {
+  int byteOffset = wordOffset * WORD_SIZE;
+  if (level == 0) {
+    emitStoreWordRaw(valRegName, "fp", byteOffset);
+  } else {
+    emitStaticLinkChain("t5", level);
+    emitStoreWordRaw(valRegName, "t5", byteOffset);
+  }
+}
+
+void genStoreToObjectExpr(Object* obj, ExprVal val) {
+  if (optLevel >= 1 && val.isConst && val.constVal == 0) {
+    switch (obj->kind) {
+    case OBJ_VARIABLE:
+      emitStoreRawAt(computeNestedLevel(VARIABLE_SCOPE(obj)), VARIABLE_OFFSET(obj), "zero");
+      return;
+    case OBJ_PARAMETER: {
+      int level = computeNestedLevel(PARAMETER_SCOPE(obj));
+      int byteOffset = PARAMETER_OFFSET(obj) * WORD_SIZE;
+      if (obj->paramAttrs->kind == PARAM_VALUE) {
+        emitStoreRawAt(level, PARAMETER_OFFSET(obj), "zero");
+      } else {
+        if (level == 0) {
+          emitLoadWordRaw("t5", "fp", byteOffset);
+        } else {
+          emitStaticLinkChain("t5", level);
+          emitLoadWordRaw("t5", "t5", byteOffset);
+        }
+        appendAsm("    sw zero, 0(t5)\n");
+      }
+      return;
+    }
+    case OBJ_FUNCTION:
+      emitStoreRawAt(computeNestedLevel(FUNCTION_SCOPE(obj)), RETURN_VALUE_OFFSET, "zero");
+      return;
+    default:
+      break;
+    }
+  }
+  {
+    int r = materializeExpr(&val);
+    genStoreToObject(obj, r);
+    freeReg(r);
+  }
+}
+
+void genArrayIndexStepExpr(int baseAddrReg, ExprVal idx, int elementWordSize) {
+  if (optLevel >= 1 && idx.isConst) {
+    int byteOff = idx.constVal * elementWordSize * WORD_SIZE;
+    emitAddImmRaw(regName(baseAddrReg), regName(baseAddrReg), byteOff);
+    return;
+  }
+  {
+    int idxReg = materializeExpr(&idx);
+    genArrayIndexStep(baseAddrReg, idxReg, elementWordSize);
+    freeReg(idxReg);
+  }
+}
+
+void genPredefinedProcedureCallExpr(Object* proc, ExprVal* args, int argCount) {
+  if (optLevel >= 1 && argCount >= 1 && args[0].isConst) {
+    if (proc == writeiProcedure) {
+      appendAsm("    li a0, %d\n", args[0].constVal);
+      appendAsm("    li a7, 1\n");
+      appendAsm("    ecall\n");
+      return;
+    } else if (proc == writecProcedure) {
+      appendAsm("    li a0, %d\n", args[0].constVal);
+      appendAsm("    li a7, 11\n");
+      appendAsm("    ecall\n");
+      return;
+    }
+  }
+  {
+    int argRegs[8];
+    int i;
+    for (i = 0; i < argCount && i < 8; i++) {
+      argRegs[i] = materializeExpr(&args[i]);
+    }
+    genPredefinedProcedureCall(proc, argRegs, argCount);
+  }
+}
+
+static void emitUserCallCoreExpr(const char* prefix, const char* name, int subId,
+                                 int staticLevel, ExprVal* args, int argCount) {
+  int i;
+  int extraArgs = (argCount > 8) ? (argCount - 8) : 0;
+  int liveMask;
+  int savedCount;
+  int spilledCount = 0;
+  int spillRank[64];
+
+  /* 1. Count spilled args and release in-reg args. */
+  for (i = 0; i < argCount; i++) {
+    if (!args[i].isConst && args[i].reg == REG_NONE) {
+      spillRank[i] = spilledCount++;
+    } else {
+      spillRank[i] = -1;
+      if (!args[i].isConst) {
+        freeReg(args[i].reg);
+      }
+    }
+  }
+
+  /* 2. Save remaining live caller registers. */
+  liveMask = getLiveRegMask();
+  savedCount = saveLiveRegs(liveMask);
+
+  /* 3. Push arguments beyond a0-a7 onto the stack (if any). */
+  if (extraArgs > 0) {
+    emitAddImmRaw("sp", "sp", -(extraArgs * WORD_SIZE));
+    for (i = 8; i < argCount; i++) {
+      if (args[i].isConst) {
+        if (args[i].constVal == 0) {
+          emitStoreWordRaw("zero", "sp", (i - 8) * WORD_SIZE);
+        } else {
+          appendAsm("    li t5, %d\n", args[i].constVal);
+          emitStoreWordRaw("t5", "sp", (i - 8) * WORD_SIZE);
+        }
+      } else if (args[i].reg == REG_NONE) {
+        int srcOff = (extraArgs + savedCount + (spilledCount - 1 - spillRank[i])) * WORD_SIZE;
+        emitLoadWordRaw("t5", "sp", srcOff);
+        emitStoreWordRaw("t5", "sp", (i - 8) * WORD_SIZE);
+      } else {
+        emitStoreWordRaw(regName(args[i].reg), "sp", (i - 8) * WORD_SIZE);
+      }
+    }
+  }
+
+  /* 4. Load up to 8 arguments into a0..a7. */
+  for (i = 0; i < argCount && i < 8; i++) {
+    if (args[i].isConst) {
+      appendAsm("    li a%d, %d\n", i, args[i].constVal);
+    } else if (args[i].reg == REG_NONE) {
+      char dstReg[8];
+      int srcOff = (extraArgs + savedCount + (spilledCount - 1 - spillRank[i])) * WORD_SIZE;
+      snprintf(dstReg, sizeof(dstReg), "a%d", i);
+      emitLoadWordRaw(dstReg, "sp", srcOff);
+    } else {
+      appendAsm("    mv a%d, %s\n", i, regName(args[i].reg));
+    }
+  }
+
+  /* 5. Compute static link into t5 and invoke callee. */
+  emitStaticLinkChain("t5", staticLevel);
+  appendAsm("    jal %s_%s_%d\n", prefix, name, subId);
+
+  /* 6. Pop extra stack arguments, restore live registers, pop spilled args. */
+  if (extraArgs > 0) {
+    emitAddImmRaw("sp", "sp", extraArgs * WORD_SIZE);
+  }
+  restoreLiveRegs(liveMask);
+  if (spilledCount > 0) {
+    emitAddImmRaw("sp", "sp", spilledCount * WORD_SIZE);
+  }
+}
+
+void genUserProcedureCallExpr(Object* proc, ExprVal* args, int argCount) {
+  int level = computeNestedLevel(proc->procAttrs->scope->outer);
+  emitUserCallCoreExpr("proc", proc->name, proc->procAttrs->codeAddress,
+                       level, args, argCount);
+}
+
+int genUserFunctionCallExpr(Object* func, ExprVal* args, int argCount) {
+  int level = computeNestedLevel(func->funcAttrs->scope->outer);
+  int resReg;
+  emitUserCallCoreExpr("func", func->name, func->funcAttrs->codeAddress,
+                       level, args, argCount);
   resReg = allocReg();
   appendAsm("    mv %s, a0\n", regName(resReg));
   return resReg;

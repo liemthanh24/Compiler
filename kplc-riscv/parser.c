@@ -454,7 +454,7 @@ Type* compileLValue(int* outAddrReg) {
 void compileAssignSt(void) {
   Object* leftObjects[256];
   Type* leftTypes[256];
-  int rhsRegs[256];
+  ExprVal rhsVals[256];
   int leftCount = 0;
   int rightCount = 0;
   Type* expType;
@@ -502,9 +502,9 @@ void compileAssignSt(void) {
   if (leftCount > 1 && firstAddressGenerated)
     error(ERR_INVALID_LVALUE, currentToken->lineNo, currentToken->colNo);
 
-  /* Single assignment: evaluate RHS into register and store directly */
+  /* Single assignment: evaluate RHS into ExprVal and store directly */
   if (leftCount == 1) {
-    int valReg = REG_NONE;
+    ExprVal rhsVal = makeRegExpr(REG_NONE);
     if (firstAddressGenerated) {
       int addrReg = firstAddrReg;
       int spilled = 0;
@@ -514,21 +514,19 @@ void compileAssignSt(void) {
         spilled = 1;
       }
 
-      expType = compileExpression(&valReg);
+      expType = compileExpression(&rhsVal);
       checkTypeEquality(leftTypes[0], expType);
 
       if (spilled) {
         addrReg = popStackToReg();
       }
 
-      genStoreIndirect(addrReg, valReg);
-      freeReg(valReg);
+      genStoreIndirectExpr(addrReg, rhsVal);
       freeReg(addrReg);
     } else {
-      expType = compileExpression(&valReg);
+      expType = compileExpression(&rhsVal);
       checkTypeEquality(leftTypes[0], expType);
-      genStoreToObject(leftObjects[0], valReg);
-      freeReg(valReg);
+      genStoreToObjectExpr(leftObjects[0], rhsVal);
     }
     return;
   }
@@ -539,19 +537,19 @@ void compileAssignSt(void) {
   }
 
   do {
-    int valReg = REG_NONE;
+    ExprVal rhsVal = makeRegExpr(REG_NONE);
     if (rightCount >= leftCount)
       error(ERR_PARAMETERS_ARGUMENTS_INCONSISTENCY,
             lookAhead->lineNo, lookAhead->colNo);
 
-    expType = compileExpression(&valReg);
+    expType = compileExpression(&rhsVal);
     checkTypeEquality(leftTypes[rightCount], expType);
 
     if (useStackSpill) {
-      pushRegToStack(valReg);
-      rhsRegs[rightCount] = REG_NONE;
+      pushRegToStack(materializeExpr(&rhsVal));
+      rhsVals[rightCount] = makeRegExpr(REG_NONE);
     } else {
-      rhsRegs[rightCount] = valReg;
+      rhsVals[rightCount] = rhsVal;
     }
     rightCount++;
 
@@ -572,27 +570,26 @@ void compileAssignSt(void) {
     }
   } else {
     for (i = 0; i < leftCount; i++) {
-      genStoreToObject(leftObjects[i], rhsRegs[i]);
-      freeReg(rhsRegs[i]);
+      genStoreToObjectExpr(leftObjects[i], rhsVals[i]);
     }
   }
 }
 
 void compileCallSt(void) {
   Object* proc;
-  int argRegs[MAX_CALL_ARGS];
+  ExprVal argVals[MAX_CALL_ARGS];
   int argCount = 0;
 
   eat(KW_CALL);
   eat(TK_IDENT);
 
   proc = checkDeclaredProcedure(currentToken->string);
-  compileArguments(proc->procAttrs->paramList, argRegs, &argCount);
+  compileArguments(proc->procAttrs->paramList, argVals, &argCount);
 
   if (isPredefinedProcedure(proc)) {
-    genPredefinedProcedureCall(proc, argRegs, argCount);
+    genPredefinedProcedureCallExpr(proc, argVals, argCount);
   } else {
-    genUserProcedureCall(proc, argRegs, argCount);
+    genUserProcedureCallExpr(proc, argVals, argCount);
   }
 }
 
@@ -639,9 +636,9 @@ void compileForSt(void) {
   int startLabel = newLabel();
   int endLabel = newLabel();
   int addrReg = REG_NONE;
-  int initReg = REG_NONE;
+  ExprVal initVal = makeRegExpr(REG_NONE);
   int curReg = REG_NONE;
-  int limitReg = REG_NONE;
+  ExprVal limitVal = makeRegExpr(REG_NONE);
   int spilledAddr = 0;
   Type* varType;
   Type* type;
@@ -651,10 +648,9 @@ void compileForSt(void) {
   varType = compileLValue(&addrReg);
   eat(SB_ASSIGN);
 
-  type = compileExpression(&initReg);
+  type = compileExpression(&initVal);
   checkTypeEquality(varType, type);
-  genStoreIndirect(addrReg, initReg);
-  freeReg(initReg);
+  genStoreIndirectExpr(addrReg, initVal);
 
   if (freeRegCount() <= 3) {
     pushRegToStack(addrReg);
@@ -674,11 +670,9 @@ void compileForSt(void) {
     curReg = genLoadFromAddr(addrReg);
   }
 
-  type = compileExpression(&limitReg);
+  type = compileExpression(&limitVal);
   checkTypeEquality(varType, type);
-  genBranchGreater(curReg, limitReg, endLabel);
-  freeReg(curReg);
-  freeReg(limitReg);
+  genBranchGreaterExpr(makeRegExpr(curReg), limitVal, endLabel);
 
   eat(KW_DO);
   compileStatement();
@@ -709,19 +703,21 @@ void compileForSt(void) {
   }
 }
 
-void compileArgument(Object* param, int* outReg) {
+void compileArgument(Object* param, ExprVal* outVal) {
   Type* type;
 
   if (param->paramAttrs->kind == PARAM_VALUE) {
-    type = compileExpression(outReg);
+    type = compileExpression(outVal);
     checkTypeEquality(type, param->paramAttrs->type);
   } else {
-    type = compileLValue(outReg);
+    int addrReg = REG_NONE;
+    type = compileLValue(&addrReg);
     checkTypeEquality(type, param->paramAttrs->type);
+    *outVal = makeRegExpr(addrReg);
   }
 }
 
-void compileArguments(ObjectNode* paramList, int* argRegs, int* argCount) {
+void compileArguments(ObjectNode* paramList, ExprVal* argVals, int* argCount) {
   ObjectNode* node = paramList;
   *argCount = 0;
 
@@ -730,10 +726,10 @@ void compileArguments(ObjectNode* paramList, int* argRegs, int* argCount) {
     eat(SB_LPAR);
     if (node == NULL)
       error(ERR_PARAMETERS_ARGUMENTS_INCONSISTENCY, currentToken->lineNo, currentToken->colNo);
-    compileArgument(node->object, &argRegs[*argCount]);
-    if (lookAhead->tokenType == SB_COMMA && freeRegCount() <= 3) {
-      pushRegToStack(argRegs[*argCount]);
-      argRegs[*argCount] = REG_NONE;
+    compileArgument(node->object, &argVals[*argCount]);
+    if (lookAhead->tokenType == SB_COMMA && !argVals[*argCount].isConst && freeRegCount() <= 3) {
+      pushRegToStack(argVals[*argCount].reg);
+      argVals[*argCount] = makeRegExpr(REG_NONE);
     }
     (*argCount)++;
     node = node->next;
@@ -744,10 +740,10 @@ void compileArguments(ObjectNode* paramList, int* argRegs, int* argCount) {
         error(ERR_PARAMETERS_ARGUMENTS_INCONSISTENCY, currentToken->lineNo, currentToken->colNo);
       if (*argCount >= MAX_CALL_ARGS)
         error(ERR_PARAMETERS_ARGUMENTS_INCONSISTENCY, currentToken->lineNo, currentToken->colNo);
-      compileArgument(node->object, &argRegs[*argCount]);
-      if (lookAhead->tokenType == SB_COMMA && freeRegCount() <= 3) {
-        pushRegToStack(argRegs[*argCount]);
-        argRegs[*argCount] = REG_NONE;
+      compileArgument(node->object, &argVals[*argCount]);
+      if (lookAhead->tokenType == SB_COMMA && !argVals[*argCount].isConst && freeRegCount() <= 3) {
+        pushRegToStack(argVals[*argCount].reg);
+        argVals[*argCount] = makeRegExpr(REG_NONE);
       }
       (*argCount)++;
       node = node->next;
@@ -788,11 +784,11 @@ void compileCondition(int falseLabel) {
   Type* type1;
   Type* type2;
   TokenType op;
-  int r1 = REG_NONE;
-  int r2 = REG_NONE;
+  ExprVal v1 = makeRegExpr(REG_NONE);
+  ExprVal v2 = makeRegExpr(REG_NONE);
   int spilled = 0;
 
-  type1 = compileExpression(&r1);
+  type1 = compileExpression(&v1);
   checkBasicType(type1);
 
   op = lookAhead->tokenType;
@@ -819,123 +815,118 @@ void compileCondition(int falseLabel) {
     error(ERR_INVALID_COMPARATOR, lookAhead->lineNo, lookAhead->colNo);
   }
 
-  if (freeRegCount() <= 2) {
-    pushRegToStack(r1);
+  if (!v1.isConst && freeRegCount() <= 2) {
+    pushRegToStack(v1.reg);
     spilled = 1;
   }
 
-  type2 = compileExpression(&r2);
+  type2 = compileExpression(&v2);
   checkTypeEquality(type1, type2);
 
   if (spilled) {
-    r1 = popStackToReg();
+    v1 = makeRegExpr(popStackToReg());
   }
 
-  genBranchOnFalse(op, r1, r2, falseLabel);
-  freeReg(r1);
-  freeReg(r2);
+  genBranchOnFalseExpr(op, v1, v2, falseLabel);
 }
 
-Type* compileExpression(int* outReg) {
+Type* compileExpression(ExprVal* outVal) {
   Type* type;
 
   if (lookAhead->tokenType == KW_SUM) {
-    int accReg = REG_NONE;
+    ExprVal accVal = makeRegExpr(REG_NONE);
     eat(KW_SUM);
 
-    type = compileExpression(&accReg);
+    type = compileExpression(&accVal);
     checkIntType(type);
 
     while (lookAhead->tokenType == SB_COMMA) {
-      int nextReg = REG_NONE;
+      ExprVal nextVal = makeRegExpr(REG_NONE);
       int spilled = 0;
       eat(SB_COMMA);
 
-      if (freeRegCount() <= 2) {
-        pushRegToStack(accReg);
+      if (!accVal.isConst && freeRegCount() <= 2) {
+        pushRegToStack(accVal.reg);
         spilled = 1;
       }
 
-      type = compileExpression(&nextReg);
+      type = compileExpression(&nextVal);
       checkIntType(type);
 
       if (spilled) {
-        accReg = popStackToReg();
+        accVal = makeRegExpr(popStackToReg());
       }
 
-      genAdd(accReg, nextReg);
-      freeReg(nextReg);
+      accVal = genBinaryExpr(SB_PLUS, accVal, nextVal);
     }
 
-    *outReg = accReg;
+    *outVal = accVal;
     return intType;
   }
 
   switch (lookAhead->tokenType) {
   case SB_PLUS:
     eat(SB_PLUS);
-    type = compileExpression2(outReg);
+    type = compileExpression2(outVal);
     checkIntType(type);
     break;
   case SB_MINUS:
     eat(SB_MINUS);
-    type = compileExpression2(outReg);
+    type = compileExpression2(outVal);
     checkIntType(type);
-    genNeg(*outReg);
+    *outVal = genNegExpr(*outVal);
     break;
   default:
-    type = compileExpression2(outReg);
+    type = compileExpression2(outVal);
   }
   return type;
 }
 
-Type* compileExpression2(int* outReg) {
+Type* compileExpression2(ExprVal* outVal) {
   Type* type;
 
-  type = compileTerm(outReg);
-  type = compileExpression3(type, outReg);
+  type = compileTerm(outVal);
+  type = compileExpression3(type, outVal);
 
   return type;
 }
 
-Type* compileExpression3(Type* argType1, int* reg1) {
+Type* compileExpression3(Type* argType1, ExprVal* val1) {
   Type* argType2;
   Type* resultType = NULL;
-  int r2 = REG_NONE;
+  ExprVal v2 = makeRegExpr(REG_NONE);
   int spilled = 0;
 
   switch (lookAhead->tokenType) {
   case SB_PLUS:
     eat(SB_PLUS);
     checkIntType(argType1);
-    if (freeRegCount() <= 2) {
-      pushRegToStack(*reg1);
+    if (!val1->isConst && freeRegCount() <= 2) {
+      pushRegToStack(val1->reg);
       spilled = 1;
     }
-    argType2 = compileTerm(&r2);
+    argType2 = compileTerm(&v2);
     checkIntType(argType2);
     if (spilled) {
-      *reg1 = popStackToReg();
+      *val1 = makeRegExpr(popStackToReg());
     }
-    genAdd(*reg1, r2);
-    freeReg(r2);
-    resultType = compileExpression3(argType1, reg1);
+    *val1 = genBinaryExpr(SB_PLUS, *val1, v2);
+    resultType = compileExpression3(argType1, val1);
     break;
   case SB_MINUS:
     eat(SB_MINUS);
     checkIntType(argType1);
-    if (freeRegCount() <= 2) {
-      pushRegToStack(*reg1);
+    if (!val1->isConst && freeRegCount() <= 2) {
+      pushRegToStack(val1->reg);
       spilled = 1;
     }
-    argType2 = compileTerm(&r2);
+    argType2 = compileTerm(&v2);
     checkIntType(argType2);
     if (spilled) {
-      *reg1 = popStackToReg();
+      *val1 = makeRegExpr(popStackToReg());
     }
-    genSub(*reg1, r2);
-    freeReg(r2);
-    resultType = compileExpression3(argType1, reg1);
+    *val1 = genBinaryExpr(SB_MINUS, *val1, v2);
+    resultType = compileExpression3(argType1, val1);
     break;
     // check the FOLLOW set
   case KW_TO:
@@ -961,52 +952,50 @@ Type* compileExpression3(Type* argType1, int* reg1) {
   return resultType;
 }
 
-Type* compileTerm(int* outReg) {
+Type* compileTerm(ExprVal* outVal) {
   Type* type;
-  type = compileFactor(outReg);
-  type = compileTerm2(type, outReg);
+  type = compileFactor(outVal);
+  type = compileTerm2(type, outVal);
 
   return type;
 }
 
-Type* compileTerm2(Type* argType1, int* reg1) {
+Type* compileTerm2(Type* argType1, ExprVal* val1) {
   Type* argType2;
   Type* resultType = NULL;
-  int r2 = REG_NONE;
+  ExprVal v2 = makeRegExpr(REG_NONE);
   int spilled = 0;
 
   switch (lookAhead->tokenType) {
   case SB_TIMES:
     eat(SB_TIMES);
     checkIntType(argType1);
-    if (freeRegCount() <= 2) {
-      pushRegToStack(*reg1);
+    if (!val1->isConst && freeRegCount() <= 2) {
+      pushRegToStack(val1->reg);
       spilled = 1;
     }
-    argType2 = compileFactor(&r2);
+    argType2 = compileFactor(&v2);
     checkIntType(argType2);
     if (spilled) {
-      *reg1 = popStackToReg();
+      *val1 = makeRegExpr(popStackToReg());
     }
-    genMul(*reg1, r2);
-    freeReg(r2);
-    resultType = compileTerm2(argType1, reg1);
+    *val1 = genBinaryExpr(SB_TIMES, *val1, v2);
+    resultType = compileTerm2(argType1, val1);
     break;
   case SB_SLASH:
     eat(SB_SLASH);
     checkIntType(argType1);
-    if (freeRegCount() <= 2) {
-      pushRegToStack(*reg1);
+    if (!val1->isConst && freeRegCount() <= 2) {
+      pushRegToStack(val1->reg);
       spilled = 1;
     }
-    argType2 = compileFactor(&r2);
+    argType2 = compileFactor(&v2);
     checkIntType(argType2);
     if (spilled) {
-      *reg1 = popStackToReg();
+      *val1 = makeRegExpr(popStackToReg());
     }
-    genDiv(*reg1, r2);
-    freeReg(r2);
-    resultType = compileTerm2(argType1, reg1);
+    *val1 = genBinaryExpr(SB_SLASH, *val1, v2);
+    resultType = compileTerm2(argType1, val1);
     break;
     // check the FOLLOW set
   case SB_PLUS:
@@ -1044,7 +1033,7 @@ static int isNameDeclared(char* name) {
   return 0;
 }
 
-Type* compileFactor(int* outReg) {
+Type* compileFactor(ExprVal* outVal) {
   Type* type = NULL;
   Object* obj;
 
@@ -1052,37 +1041,36 @@ Type* compileFactor(int* outReg) {
   case TK_NUMBER:
     eat(TK_NUMBER);
     type = intType;
-    *outReg = genLoadConst(currentToken->value);
+    *outVal = makeConstExpr(currentToken->value);
     break;
   case TK_CHAR:
     eat(TK_CHAR);
     type = charType;
-    *outReg = genLoadConst(currentToken->value);
+    *outVal = makeConstExpr(currentToken->value);
     break;
   case TK_IDENT:
     eat(TK_IDENT);
     if (strcmp(currentToken->string, "SUM") == 0 &&
         !isNameDeclared(currentToken->string)) {
-      int accReg = REG_NONE;
-      type = compileExpression(&accReg);
+      ExprVal accVal = makeRegExpr(REG_NONE);
+      type = compileExpression(&accVal);
       checkIntType(type);
       while (lookAhead->tokenType == SB_COMMA) {
-        int nextReg = REG_NONE;
+        ExprVal nextVal = makeRegExpr(REG_NONE);
         int spilled = 0;
         eat(SB_COMMA);
-        if (freeRegCount() <= 2) {
-          pushRegToStack(accReg);
+        if (!accVal.isConst && freeRegCount() <= 2) {
+          pushRegToStack(accVal.reg);
           spilled = 1;
         }
-        type = compileExpression(&nextReg);
+        type = compileExpression(&nextVal);
         checkIntType(type);
         if (spilled) {
-          accReg = popStackToReg();
+          accVal = makeRegExpr(popStackToReg());
         }
-        genAdd(accReg, nextReg);
-        freeReg(nextReg);
+        accVal = genBinaryExpr(SB_PLUS, accVal, nextVal);
       }
-      *outReg = accReg;
+      *outVal = accVal;
       type = intType;
       break;
     }
@@ -1093,11 +1081,11 @@ Type* compileFactor(int* outReg) {
       switch (obj->constAttrs->value->type) {
       case TP_INT:
         type = intType;
-        *outReg = genLoadConst(obj->constAttrs->value->intValue);
+        *outVal = makeConstExpr(obj->constAttrs->value->intValue);
         break;
       case TP_CHAR:
         type = charType;
-        *outReg = genLoadConst((unsigned char)obj->constAttrs->value->charValue);
+        *outVal = makeConstExpr((unsigned char)obj->constAttrs->value->charValue);
         break;
       default:
         break;
@@ -1107,26 +1095,29 @@ Type* compileFactor(int* outReg) {
       if (obj->varAttrs->type->typeClass == TP_ARRAY) {
         int addrReg = genVariableAddress(obj);
         type = compileIndexes(obj->varAttrs->type, &addrReg);
-        *outReg = genLoadIndirect(addrReg);
+        *outVal = makeRegExpr(genLoadIndirect(addrReg));
       } else {
         type = obj->varAttrs->type;
-        *outReg = genVariableValue(obj);
+        *outVal = makeRegExpr(genVariableValue(obj));
       }
       break;
-    case OBJ_PARAMETER:
+    case OBJ_PARAMETER: {
+      int reg;
       type = obj->paramAttrs->type;
-      *outReg = genParameterValue(obj);
+      reg = genParameterValue(obj);
       if (obj->paramAttrs->kind == PARAM_REFERENCE)
-        *outReg = genLoadIndirect(*outReg);
+        reg = genLoadIndirect(reg);
+      *outVal = makeRegExpr(reg);
       break;
+    }
     case OBJ_FUNCTION: {
-      int argRegs[MAX_CALL_ARGS];
+      ExprVal argVals[MAX_CALL_ARGS];
       int argCount = 0;
-      compileArguments(obj->funcAttrs->paramList, argRegs, &argCount);
+      compileArguments(obj->funcAttrs->paramList, argVals, &argCount);
       if (isPredefinedFunction(obj)) {
-        *outReg = genPredefinedFunctionCall(obj);
+        *outVal = makeRegExpr(genPredefinedFunctionCall(obj));
       } else {
-        *outReg = genUserFunctionCall(obj, argRegs, argCount);
+        *outVal = makeRegExpr(genUserFunctionCallExpr(obj, argVals, argCount));
       }
       type = obj->funcAttrs->returnType;
       break;
@@ -1138,7 +1129,7 @@ Type* compileFactor(int* outReg) {
     break;
   case SB_LPAR:
     eat(SB_LPAR);
-    type = compileExpression(outReg);
+    type = compileExpression(outVal);
     eat(SB_RPAR);
     break;
   default:
@@ -1152,7 +1143,7 @@ Type* compileIndexes(Type* arrayType, int* baseAddrReg) {
   Type* type;
 
   while (lookAhead->tokenType == SB_LSEL) {
-    int idxReg = REG_NONE;
+    ExprVal idxVal = makeRegExpr(REG_NONE);
     int spilled = 0;
     eat(SB_LSEL);
 
@@ -1161,7 +1152,7 @@ Type* compileIndexes(Type* arrayType, int* baseAddrReg) {
       spilled = 1;
     }
 
-    type = compileExpression(&idxReg);
+    type = compileExpression(&idxVal);
     checkIntType(type);
     checkArrayType(arrayType);
 
@@ -1169,8 +1160,7 @@ Type* compileIndexes(Type* arrayType, int* baseAddrReg) {
       *baseAddrReg = popStackToReg();
     }
 
-    genArrayIndexStep(*baseAddrReg, idxReg, sizeOfType(arrayType->elementType));
-    freeReg(idxReg);
+    genArrayIndexStepExpr(*baseAddrReg, idxVal, sizeOfType(arrayType->elementType));
 
     arrayType = arrayType->elementType;
     eat(SB_RSEL);

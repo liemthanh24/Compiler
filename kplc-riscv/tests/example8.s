@@ -21,33 +21,27 @@ main:
     sw t0, 24(fp)
     li t6, 4028
     add t0, fp, t6
-    li t1, 0
-    sw t1, 0(t0)
+    sw zero, 0(t0)
 L1:
     lw t1, 0(t0)
     lw t2, 20(fp)
-    li t3, 1
-    sub t2, t2, t3
+    addi t2, t2, -1
     bgt t1, t2, L2
     li t6, 4032
     add t1, fp, t6
-    li t2, 0
-    sw t2, 0(t1)
+    sw zero, 0(t1)
 L3:
     lw t2, 0(t1)
     lw t3, 16(fp)
-    li t4, 1
-    sub t3, t3, t4
+    addi t3, t3, -1
     bgt t2, t3, L4
     li t6, 4036
     add t2, fp, t6
-    li t3, 0
-    sw t3, 0(t2)
+    sw zero, 0(t2)
 L5:
     lw t3, 0(t2)
     lw t4, 24(fp)
-    li s1, 1
-    sub t4, t4, s1
+    addi t4, t4, -1
     bgt t3, t4, L6
     addi t3, fp, 28
     li t6, 4028
@@ -86,39 +80,32 @@ L4:
     sw t1, 0(t0)
     j L1
 L2:
-    li t0, 0
     li t6, 4040
     add t6, fp, t6
-    sw t0, 0(t6)
+    sw zero, 0(t6)
     li t6, 4028
     add t0, fp, t6
-    li t1, 0
-    sw t1, 0(t0)
+    sw zero, 0(t0)
 L7:
     lw t1, 0(t0)
     lw t2, 20(fp)
-    li t3, 1
-    sub t2, t2, t3
+    addi t2, t2, -1
     bgt t1, t2, L8
     li t6, 4032
     add t1, fp, t6
-    li t2, 0
-    sw t2, 0(t1)
+    sw zero, 0(t1)
 L9:
     lw t2, 0(t1)
     lw t3, 16(fp)
-    li t4, 1
-    sub t3, t3, t4
+    addi t3, t3, -1
     bgt t2, t3, L10
     li t6, 4036
     add t2, fp, t6
-    li t3, 0
-    sw t3, 0(t2)
+    sw zero, 0(t2)
 L11:
     lw t3, 0(t2)
     lw t4, 24(fp)
-    li s1, 1
-    sub t4, t4, s1
+    addi t4, t4, -1
     bgt t3, t4, L12
     li t6, 4040
     add t6, fp, t6

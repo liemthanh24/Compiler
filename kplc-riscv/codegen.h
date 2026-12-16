@@ -39,6 +39,21 @@
 #define NUM_ALLOC_REGS 12
 #define REG_NONE (-1)
 
+/* Optimization level: 0 = V0 (baseline), 1 = V1 (expr/imm/zero opts) */
+extern int optLevel;
+
+/* Expression value descriptor (either compile-time constant or allocated register). */
+typedef struct {
+  int isConst;
+  int constVal;
+  int reg;
+} ExprVal;
+
+ExprVal makeConstExpr(int value);
+ExprVal makeRegExpr(int reg);
+int materializeExpr(ExprVal* v);
+void releaseExpr(ExprVal* v);
+
 /* Scope & nesting helper */
 int computeNestedLevel(Scope* scope);
 
@@ -98,6 +113,18 @@ void genPredefinedProcedureCall(Object* proc, int* argRegs, int argCount);
 int genPredefinedFunctionCall(Object* func);
 void genUserProcedureCall(Object* proc, int* argRegs, int argCount);
 int genUserFunctionCall(Object* func, int* argRegs, int argCount);
+
+/* V1 expression/branch/store/index helpers (respect optLevel) */
+ExprVal genNegExpr(ExprVal v);
+ExprVal genBinaryExpr(TokenType op, ExprVal lhs, ExprVal rhs);
+void genBranchOnFalseExpr(TokenType cmpOp, ExprVal lhs, ExprVal rhs, int falseLabelId);
+void genBranchGreaterExpr(ExprVal lhs, ExprVal rhs, int targetLabelId);
+void genStoreIndirectExpr(int addrReg, ExprVal val);
+void genStoreToObjectExpr(Object* obj, ExprVal val);
+void genArrayIndexStepExpr(int baseAddrReg, ExprVal idx, int elementWordSize);
+void genPredefinedProcedureCallExpr(Object* proc, ExprVal* args, int argCount);
+void genUserProcedureCallExpr(Object* proc, ExprVal* args, int argCount);
+int genUserFunctionCallExpr(Object* func, ExprVal* args, int argCount);
 
 /* Assembly text buffer lifecycle */
 void initCodeBuffer(void);
